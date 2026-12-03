@@ -21,6 +21,7 @@ another_field = {
   };
 };
 
+// The example changes this value before saving. The array keeps its reference.
 default_health = 10;
 items = [
   default_health,
@@ -29,3 +30,4 @@ items = [
   [true, false],
 ];
 empty = [];
+oxygen_drain = -0.125;
