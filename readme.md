@@ -20,3 +20,8 @@ and then just import it
 ```jai
 #import "dix";
 ```
+
+
+## Inspiration
+
+- [Alexey Kutepov](https://github.com/rexim) - [Stealing Ideas from NixOS](https://youtu.be/JWIregr388Y).
