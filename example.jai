@@ -16,6 +16,14 @@ main :: () {
 
   print("name: %\nhealth: %\noxygen: %\nis_diving: %\nanother_var: %\n", name, health, max_oxygen, is_diving, another_var);
 
+  items := get_dix_value(dix, Array, "items");
+  empty := get_dix_value(dix, Array, "empty");
+  if items == null || empty == null then exit(1);
+
+  first, outcome := get_dix_array_element(dix, items.*, 0);
+  if outcome != .FOUND exit(1);
+
+  print("items count: %\nfirst item: %\nempty count: %\n", items.count, first, empty.count);
 }
 
 

@@ -1,5 +1,6 @@
 Dix :: Any;  
 Object :: Table(string, Any);
+Array :: []Dix;
 
 Expr_Kind :: enum {
   VARIABLE;
@@ -29,15 +30,8 @@ get_dix_value :: (root: Dix, path: ..string, level: int = 1) -> (value: Dix, out
     cursor = next_cursor;
   }
 
-  if cursor.type != cast(*Type_Info)Expr return cursor, .FOUND;
-
-  expr : *Expr = cursor.value_pointer;
-  if #complete expr.kind == {
-    case .VARIABLE; 
-      value, outcome := get_dix_value(root, ..expr.variable.path, level + 1);
-      return value, outcome;
-  }
-  return cursor, .FOUND;
+  value, outcome := resolve_value(root, cursor, level);
+  return value, outcome;
 }
 
 get_dix_value :: (root: Dix, $T: Type, path: ..string) -> *T {
@@ -45,6 +39,12 @@ get_dix_value :: (root: Dix, $T: Type, path: ..string) -> *T {
   if outcome != .FOUND return null;
   if cursor.type != cast(*Type_Info)T return null;
   return cursor.value_pointer;
+}
+
+get_dix_array_element :: (root: Dix, array: Array, index: int) -> (value: Dix, outcome: Outcome) {
+  if index < 0 || index >= array.count return Any.{}, .UNKNOWN;
+  value, outcome := resolve_value(root, array[index], 1);
+  return value, outcome;
 }
 
 load_dix_from_file :: (file_path: string) -> (dix: Dix, ok: bool) {
@@ -64,7 +64,18 @@ load_dix_from_file :: (file_path: string) -> (dix: Dix, ok: bool) {
 }
 
 dump_value :: (root: Dix) {
-  dump_value_impl :: (root: Dix, current: Dix, level: int) { 
+  dump_value_impl :: (root: Dix, current: Dix, level: int, reference_depth: int) {
+    if current.type == cast(*Type_Info)Array {
+      array: *Array = current.value_pointer;
+      print("[");
+      for array.* {
+        if it_index > 0 print(", ");
+        dump_value_impl(root, it, level, reference_depth);
+      }
+      print("]");
+      return;
+    }
+
     if current.type.type == {
       case .FLOAT; #through;
       case .INTEGER; #through;
@@ -76,20 +87,20 @@ dump_value :: (root: Dix) {
           print("{\n");
           for object {
             for 1..level+1 print("  "); print("% => ", it_index); 
-            dump_value_impl(root, it, level + 1);
+            dump_value_impl(root, it, level + 1, reference_depth);
             print(",\n");
           }
           for 1..level print("  "); print("}");
         } else if current.type == cast(*Type_Info)Expr {
-          expr : *Expr = current.value_pointer;
-          if #complete expr.kind == {
-            case .VARIABLE; 
-              value, outcome := get_dix_value(root, ..expr.variable.path);
-              if #complete outcome == {
-                case .FOUND; dump_value_impl(root, value, level + 1); 
-                case .UNKNOWN; print("[MISSING]");
-                case .STACK_OVERFLOW; print("[STACK OVERFLOW]");
-              }
+          if reference_depth >= MAX_STACK_SIZE {
+            print("[STACK OVERFLOW]");
+            return;
+          }
+          value, outcome := resolve_value(root, current, 0);
+          if #complete outcome == {
+            case .FOUND; dump_value_impl(root, value, level + 1, reference_depth + 1);
+            case .UNKNOWN; print("[MISSING]");
+            case .STACK_OVERFLOW; print("[STACK OVERFLOW]");
           }
         } else {
           assert(false, "unreachable");
@@ -98,11 +109,22 @@ dump_value :: (root: Dix) {
     }
   }
 
-  dump_value_impl(root, root, 0);
+  dump_value_impl(root, root, 0, 0);
 }
 
-
 #scope_file
+
+resolve_value :: (root: Dix, value: Dix, level: int) -> (Dix, Outcome) {
+  if value.type != cast(*Type_Info)Expr return value, .FOUND;
+
+  expr: *Expr = value.value_pointer;
+  if #complete expr.kind == {
+    case .VARIABLE;
+      resolved, outcome := get_dix_value(root, ..expr.variable.path, level + 1);
+      return resolved, outcome;
+  }
+  return value, .FOUND;
+}
 
 expect_tokens :: (file_path: string, l: *stb_lexer, expected_tokens: s64) -> (ok: bool) {
   stb_c_lexer_get_token(l);
@@ -130,6 +152,10 @@ parse_value :: (file_path: string, l: *stb_lexer) -> value: Dix, ok: bool {
       if !parse_object_body(file_path, l, value) return Any.{}, false;
       // We expect parse_object_body to consume `}` for us
       return Any.{cast(*Type_Info)Object, value}, true;
+
+    case #char "[";
+      value, ok := parse_array(file_path, l);
+      return value, ok;
 
     case xx CLEX.floatlit;
       value := New(float);
@@ -185,6 +211,31 @@ parse_value :: (file_path: string, l: *stb_lexer) -> value: Dix, ok: bool {
 
   assert(false, "unreachable");
   return Any.{}, false;
+}
+
+parse_array :: (file_path: string, l: *stb_lexer) -> (Dix, bool) {
+  elements: [..]Dix;
+  while true {
+    saved_l := l.*;
+    stb_c_lexer_get_token(l);
+    if l.token == #char "]" break;
+    l.* = saved_l;
+
+    element, ok := parse_value(file_path, l);
+    if !ok return Any.{}, false;
+    array_add(*elements, element);
+
+    stb_c_lexer_get_token(l);
+    if l.token == #char "]" break;
+    if l.token != #char "," {
+      report_error(file_path, l, "ERROR: Expected ',' or ']' in array but got %", l.token);
+      return Any.{}, false;
+    }
+  }
+
+  value := New(Array);
+  value.* = elements;
+  return Any.{cast(*Type_Info)Array, value}, true;
 }
 
 parse_object_body :: (file_path: string, l: *stb_lexer, object: *Object) -> (ok: bool) {

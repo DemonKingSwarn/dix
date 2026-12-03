@@ -20,3 +20,12 @@ another_field = {
     another_var = smv;
   };
 };
+
+default_health = 10;
+items = [
+  default_health,
+  "torch",
+  { name = "rope"; },
+  [true, false],
+];
+empty = [];
